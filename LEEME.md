@@ -1,6 +1,6 @@
 # Notas y pendientes
 
-App propia de Juan para reemplazar Google Keep: listas de pendientes anidadas por apartado y proyecto, una vista que junta todos los pendientes, notas con texto, dibujos a mano e imágenes anotadas. Anda en el celular y en la compu desde el navegador, se instala con ícono propio y funciona sin señal.
+App personal para reemplazar Google Keep: listas de pendientes anidadas por apartado y proyecto, una vista que junta todos los pendientes, notas con texto, dibujos a mano e imágenes anotadas. Anda en el celular y en la compu desde el navegador, se instala con ícono propio y funciona sin señal.
 
 ## Archivos
 
