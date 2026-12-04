@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Notas y pendientes</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f26a1b">
+<link rel="icon" href="iconos/icono-192.png">
+<link rel="apple-touch-icon" href="iconos/icono-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -115,7 +119,15 @@ h2.sec a{text-decoration:none}
 .gr[aria-pressed=true],.tg[aria-pressed=true]{background:color-mix(in srgb,var(--acc) 22%,var(--bg));border-color:var(--acc)}
 .sep{width:1px;height:26px;background:var(--line);margin:0 2px}
 .hoja{position:relative;width:100%;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.lienzo{position:absolute;inset:0;transform-origin:0 0}
 .hoja img{position:absolute;inset:0;width:100%;height:100%;user-select:none;pointer-events:none}
+.pi .x{margin-left:auto;opacity:.5;flex:none}
+.pi:hover .x{opacity:1}
+.hf{font-size:12px;color:var(--mute);padding-top:5px;white-space:nowrap}
+.hechos{margin:8px 0 0 30px}
+.hechos summary{cursor:pointer;color:var(--mute);font-size:15px;padding:6px 0;list-style-position:outside}
+.pap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
+.pap small{display:block;color:var(--mute);font-size:13px}
 .hoja canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 .panel{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 16px;display:grid;gap:12px;max-width:520px}
 .panel label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
@@ -157,6 +169,8 @@ body.menu #velo{display:block;position:fixed;inset:0;background:rgba(0,0,0,.35);
     <div class="pie">
       <button class="lnk" data-acc="importar">Importar notas de Keep</button>
       <button class="lnk" data-acc="respaldo">Copiar respaldo (texto)</button>
+      <a class="lnk" href="#papelera" id="lpap" style="text-decoration:none">Papelera</a>
+      <button class="lnk" data-acc="cuenta" id="cuenta" hidden>Cerrar sesión</button>
       <div class="estado" id="estado">Cargando…</div>
     </div>
   </nav>
@@ -189,17 +203,18 @@ const nid=()=>'x'+Math.random().toString(36).slice(2,9)+Date.now().toString(36).
 const estable=o=>JSON.stringify(o,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((r,x)=>(r[x]=v[x],r),{}):v);
 const norm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
 const COLORES=['#2563eb','#e11d48','#16a34a','#f59e0b','#7c3aed','#0891b2','#db2777','#78716c'];
-const COLS=['apartados','proyectos','notas'];
-// Los trazos de cada dibujo van en documentos aparte ("trazos"), porque un documento admite hasta 256 KiB
-// y una hoja escrita a mano puede pasarse; se cargan solo los de la nota abierta.
-const S={apartados:new Map(),proyectos:new Map(),notas:new Map(),trazos:new Map()};
+// Colecciones que se cargan enteras al abrir. Los trazos de cada dibujo y las imágenes van aparte
+// ("trazos", "imagenes") y se cargan solo los de la nota abierta, porque pueden pesar mucho.
+const COLS=['apartados','proyectos','notas','papelera'];
+const TODAS=[...COLS,'trazos','imagenes'];
+const S=Object.fromEntries(TODAS.map(c=>[c,new Map()]));
 const sucio=new Set(),escribiendo=new Set(),borrados=new Set(),timers={},listos=new Set();
-let db=null,modo='cargando',cargado=false,ruta={tipo:'todo',id:''},busqueda='',editando=false,enfocar=null,notaAbierta='',pendCache=new Map();
+let db=null,modo='cargando',cargado=false,ruta={tipo:'todo',id:''},busqueda='',editando=false,enfocar=null,notaAbierta='',pendCache=new Map(),usuario=null,salir=null;
 const LS='notas-pendientes-v1';
 
 /* ---------- guardado ---------- */
-function guardarLocal(){try{localStorage.setItem(LS,JSON.stringify(Object.fromEntries([...COLS,'trazos'].map(c=>[c,[...S[c].values()]]))))}catch(e){}}
-function cargarLocal(){try{const d=JSON.parse(localStorage.getItem(LS)||'null');if(d)for(const c of [...COLS,'trazos'])S[c]=new Map((d[c]||[]).map(o=>[o.id,c==='notas'?sanear(o):o]))}catch(e){}}
+function guardarLocal(){try{localStorage.setItem(LS,JSON.stringify(Object.fromEntries(TODAS.map(c=>[c,[...S[c].values()]]))))}catch(e){}}
+function cargarLocal(){try{const d=JSON.parse(localStorage.getItem(LS)||'null');if(d)for(const c of TODAS)S[c]=new Map((d[c]||[]).map(o=>[o.id,c==='notas'?sanear(o):o]))}catch(e){}}
 // Una nota escrita a mano en la base (o por Claude) puede venir incompleta: se completa para que la página no se rompa.
 function sanear(n){
   if(!Array.isArray(n.bloques))n.bloques=[];
@@ -212,11 +227,14 @@ async function escribir(col,id){
   if(modo!=='nube'){guardarLocal();return}
   const o=S[col].get(id),ref=db.collection(col).doc(id);
   const hacer=()=>o?ref.set(sinId(o)):ref.delete();
-  try{await hacer()}catch(e){
-    if(e&&e.code==='unavailable'){await new Promise(r=>setTimeout(r,700+Math.random()*900));try{await hacer();return}catch(e2){e=e2}}
-    if(e&&e.code==='quota_exceeded')aviso('Se llenó el espacio de la base de datos. Borrá notas viejas para seguir guardando.');
-    else aviso('No se pudo guardar un cambio ('+esc(e&&e.code||'error')+'). Revisá la conexión; lo que ves en pantalla puede no estar guardado.');
-  }
+  try{await hacer()}catch(e){errorGuardado(e)}
+}
+// Firestore guarda primero en el teléfono y sube cuando hay señal; un error llega acá solo si el servidor rechaza el cambio.
+function errorGuardado(e){
+  const c=e&&e.code||'error';
+  if(c==='resource-exhausted')aviso('Se llenó la cuota gratuita de Firebase por hoy. Lo que cargues queda en el teléfono y se sube mañana.');
+  else if(c==='permission-denied')aviso('Firebase rechazó un cambio (permiso denegado). Revisá que estés con tu cuenta y que las reglas estén cargadas.');
+  else aviso('No se pudo guardar un cambio ('+esc(c)+'). Lo que ves en pantalla puede no estar guardado.');
 }
 function guardar(col,id,ya){
   const k=col+'/'+id;
@@ -235,8 +253,8 @@ function estado(){
   let t,mal=false;
   if(modo==='local'){t='Solo en este dispositivo';mal=true}
   else if(modo==='cargando')t='Conectando…';
+  else if(!navigator.onLine){t='Sin señal: se sube al volver';mal=true}
   else if(sucio.size||escribiendo.size)t='Guardando…';
-  else if(!navigator.onLine){t='Sin conexión';mal=true}
   else t='Todo guardado';
   for(const el of [$('#estado'),$('#estado2')]){el.textContent=t;el.classList.toggle('mal',mal)}
 }
@@ -255,31 +273,40 @@ function suscribir(col){
     }
     for(const [id,o] of S[col])if(!nuevo.has(id)){const k=col+'/'+id;if(sucio.has(k)||escribiendo.has(k))nuevo.set(id,o);else{cambio=true;cambiados.add(id)}}
     S[col]=nuevo;listos.add(col);
-    if(!snap.metadata.fromCache&&listos.size===3)aviso('');
-    if(listos.size===3&&!cargado){cargado=true;render();return}
+    if(listos.size===COLS.length&&!cargado){cargado=true;purgarPapelera();render();return}
     if(cargado&&cambio)alCambiarRemoto(col,cambiados);
   },e=>{aviso('Se cortó la sincronización ('+esc(e&&e.code||'error')+'). Recargá la página para reconectar.')});
 }
 function alCambiarRemoto(col,cambiados){
   const ae=document.activeElement,enEditor=ae&&$('#main').contains(ae)&&ae.matches('textarea,input');
-  if(trazo){renderNav();return}
+  if(trazo||gesto){renderNav();return}
   if(ruta.tipo==='nota'&&enEditor&&!(col==='notas'&&cambiados.has(ruta.id))){renderNav();return}
   render();
 }
-async function iniciar(){
-  estado();
-  for(let i=0;i<15&&!(window.claude&&window.claude.use);i++)await new Promise(r=>setTimeout(r,100));
-  if(window.claude&&window.claude.use){try{db=await window.claude.use('db')}catch(e){db=null}}
-  if(db){
-    modo='nube';estado();
-    for(const c of COLS)suscribir(c);
-    setTimeout(()=>{if(listos.size<3){aviso('No se puede conectar con la base de datos todavía. Sigo intentando; si no hay señal, tus notas aparecen cuando vuelva.');if(!cargado){cargado=true;render()}}},10000);
-  }else{
-    modo='local';cargarLocal();cargado=true;estado();
-    aviso('Sin sincronización: lo que cargues queda solo en este navegador. Abrí la página desde claude.ai con tu sesión iniciada para sincronizar.');
-    render();
-  }
+/* El archivo datos.js (Firebase) llama a npConectar cuando hay sesión iniciada, o a npPedirIngreso
+   cuando hay que entrar con la cuenta de Google. Si Firebase no carga (falta configurarlo), la app
+   funciona igual pero guardando solo en este navegador. */
+function modoLocal(motivo){
+  clearTimeout(esperaFirebase);if(modo!=='cargando')return;
+  modo='local';cargarLocal();cargado=true;estado();
+  aviso('Sin sincronización ('+esc(motivo)+'): lo que cargues queda solo en este navegador.');
+  render();
 }
+const esperaFirebase=setTimeout(()=>modoLocal('Firebase no cargó'),8000);
+window.npSinFirebase=modoLocal;
+window.npConectar=(adaptador,u,fnSalir)=>{
+  clearTimeout(esperaFirebase);$('#modal').hidden=true;
+  db=adaptador;usuario=u;salir=fnSalir;modo='nube';estado();
+  $('#cuenta').hidden=false;$('#cuenta').textContent='Cerrar sesión ('+(u.email||u.displayName||'cuenta')+')';
+  for(const c of COLS)suscribir(c);
+};
+window.npPedirIngreso=(fnEntrar)=>{
+  clearTimeout(esperaFirebase);modo='cargando';estado();
+  const m=$('#modal');m.hidden=false;
+  m.innerHTML=`<div class="panel" role="dialog" aria-modal="true" aria-labelledby="ing-t"><h2 id="ing-t">Notas y pendientes</h2><p>Entrá con tu cuenta de Google para ver tus listas en el celular y en la compu. Se pide una sola vez.</p><div id="ing-m" style="font-size:15px;color:var(--mute)"></div><div class="fila"><button class="btn pri" id="ing-ok">Entrar con Google</button></div></div>`;
+  $('#ing-ok').addEventListener('click',async()=>{$('#ing-m').textContent='Abriendo Google…';try{await fnEntrar()}catch(e){$('#ing-m').textContent='No se pudo entrar ('+(e&&e.code||'error')+'). Probá de nuevo.'}});
+};
+window.npErrorGuardado=errorGuardado;
 
 /* ---------- modelo ---------- */
 const aps=()=>[...S.apartados.values()].sort((a,b)=>(a.orden??0)-(b.orden??0)||String(a.nombre).localeCompare(b.nombre));
@@ -308,7 +335,39 @@ function normalizar(items){
   for(const it of items){it.c=it.c||[];if(it.c.length){normalizar(it.c);it.h=it.c.every(x=>x.h)}}
   const a=items.filter(x=>!x.h),b=items.filter(x=>x.h);items.splice(0,items.length,...a,...b);
 }
-function marcar(it,v){it.h=v;for(const c of it.c||[])marcar(c,v)}
+function marcar(it,v){it.h=v;it.hf=v?(it.hf||Date.now()):0;for(const c of it.c||[])marcar(c,v)}
+const fechaCorta=ms=>ms?new Date(ms).toLocaleDateString('es-AR',{day:'numeric',month:'numeric'}):'';
+/* ---------- papelera ----------
+   Lo que se borra (un ítem con su contenido o una nota entera) va a la papelera y se puede recuperar
+   durante 30 días; después se borra solo. */
+const DIAS_PAPELERA=30;
+function aPapelera(entrada){const id=nid();S.papelera.set(id,{id,fecha:Date.now(),...entrada});guardar('papelera',id,true);return id}
+function borrarItemAPapelera(n,iid){
+  const r=buscarItem(n,iid);if(!r)return null;
+  r.arr.splice(r.i,1);if(!r.b.items.length)r.b.items.push(nuevoItem());normalizar(r.b.items);guardar('notas',n.id);
+  if(!r.it.t.trim()&&!r.it.c.length)return null;
+  return aPapelera({tipo:'item',nota:n.id,bloque:r.b.id,padre:r.padre?r.padre.id:'',item:structuredClone(r.it),titulo:n.titulo||''});
+}
+function restaurar(pid){
+  const e=S.papelera.get(pid);if(!e)return;
+  if(e.tipo==='nota'){S.notas.set(e.notaObj.id,sanear(structuredClone(e.notaObj)));borrados.delete('notas/'+e.notaObj.id);guardar('notas',e.notaObj.id,true)}
+  else{
+    let n=S.notas.get(e.nota);
+    if(!n)n=crearNota({tipo:'todo',id:''},{titulo:'Recuperados',bloques:[{id:nid(),tipo:'lista',items:[]}]});
+    let b=n.bloques.find(x=>x.id===e.bloque)||n.bloques.find(x=>x.tipo==='lista');
+    if(!b){b={id:nid(),tipo:'lista',items:[]};n.bloques.push(b)}
+    const p=e.padre&&enArr(b.items,e.padre,null,b);
+    (p?p.it.c:b.items).push(sanear({bloques:[{tipo:'lista',items:[e.item]}]}).bloques[0].items[0]);
+    normalizar(b.items);guardar('notas',n.id);
+  }
+  borrarDoc('papelera',pid);
+}
+function borrarDefinitivo(pid){
+  const e=S.papelera.get(pid);if(!e)return;
+  if(e.tipo==='nota')limpiarDibujos(e.notaObj.id,e.notaObj.bloques||[],0);
+  borrarDoc('papelera',pid);
+}
+function purgarPapelera(){const lim=Date.now()-DIAS_PAPELERA*864e5;for(const e of [...S.papelera.values()])if((e.fecha||0)<lim)borrarDefinitivo(e.id)}
 const contarP=items=>items.reduce((s,it)=>it.h?s:s+(it.t.trim()?1:0)+contarP(it.c||[]),0);
 const pendNota=n=>(n.bloques||[]).reduce((s,b)=>b.tipo==='lista'?s+contarP(b.items):s,0);
 const podar=items=>items.filter(it=>!it.h).map(it=>({it,c:podar(it.c||[])})).filter(x=>x.it.t.trim()||x.c.length);
@@ -327,9 +386,10 @@ function leerRuta(){
   if(h.startsWith('a-'))return{tipo:'apartado',id:h.slice(2)};
   if(h.startsWith('p-'))return{tipo:'proyecto',id:h.slice(2)};
   if(h.startsWith('n-'))return{tipo:'nota',id:h.slice(2)};
+  if(h==='papelera')return{tipo:'papelera',id:''};
   return{tipo:'todo',id:''};
 }
-const hashDe=r=>r.tipo==='apartado'?'#a-'+r.id:r.tipo==='proyecto'?'#p-'+r.id:r.tipo==='nota'?'#n-'+r.id:'#todo';
+const hashDe=r=>r.tipo==='apartado'?'#a-'+r.id:r.tipo==='proyecto'?'#p-'+r.id:r.tipo==='nota'?'#n-'+r.id:r.tipo==='papelera'?'#papelera':'#todo';
 function ir(r){if(location.hash===hashDe(r)){ruta=r;render()}else location.hash=hashDe(r)}
 window.addEventListener('hashchange',()=>{
   const ant=notaAbierta;ruta=leerRuta();busqueda='';$('#q').value='';editando=false;
@@ -350,11 +410,13 @@ function render(){
   const m=$('#main');
   if(busqueda)m.innerHTML=vistaBusqueda();
   else if(ruta.tipo==='nota')m.innerHTML=vistaNota();
+  else if(ruta.tipo==='papelera')m.innerHTML=vistaPapelera();
   else m.innerHTML=vistaContenedor();
   notaAbierta=ruta.tipo==='nota'&&S.notas.has(ruta.id)?ruta.id:'';
   suscribirTrazos(notaAbierta);
-  roHojas.disconnect();for(const h of m.querySelectorAll('.hoja'))roHojas.observe(h);
-  $('#btit').textContent=busqueda?'Búsqueda':ruta.tipo==='nota'?(S.notas.get(ruta.id)?.titulo||'Nota'):nombreR(ruta);
+  ponerImagenes();
+  roHojas.disconnect();for(const h of m.querySelectorAll('.hoja')){roHojas.observe(h);const cv=h.querySelector('canvas');if(cv&&zoom[cv.dataset.dib])aplicarZoom(cv.dataset.dib)}
+  $('#btit').textContent=busqueda?'Búsqueda':ruta.tipo==='papelera'?'Papelera':ruta.tipo==='nota'?(S.notas.get(ruta.id)?.titulo||'Nota'):nombreR(ruta);
   for(const t of m.querySelectorAll('textarea'))alto(t);
   if(foco){const el=m.querySelector('[data-f="'+CSS.escape(foco.k)+'"]');if(el){el.focus({preventScroll:!enfocarScroll(el)});const p=foco.s??el.value.length;try{el.setSelectionRange(p,foco.e??p)}catch(e){}}}
 }
@@ -417,7 +479,17 @@ function vistaPendientes(r,notas){
   }
   return h;
 }
-const htmlPend=(nodos,nn,d)=>nodos.map(({it,c})=>`<div class="pi" style="--d:${d}"><button class="chk" data-acc="ptildar" data-n="${esc(nn)}" data-i="${esc(it.id)}" aria-label="Tildar"></button><span>${it.t.trim()?esc(it.t):'<i>(sin texto)</i>'}</span></div>${htmlPend(c,nn,d+1)}`).join('');
+const htmlPend=(nodos,nn,d)=>nodos.map(({it,c})=>`<div class="pi" style="--d:${d}"><button class="chk" data-acc="ptildar" data-n="${esc(nn)}" data-i="${esc(it.id)}" aria-label="Tildar"></button><span>${it.t.trim()?esc(it.t):'<i>(sin texto)</i>'}</span><button class="ib x" data-acc="pborrar" data-n="${esc(nn)}" data-i="${esc(it.id)}" aria-label="Borrar pendiente" title="Borrar (va a la papelera)">✕</button></div>${htmlPend(c,nn,d+1)}`).join('');
+function vistaPapelera(){
+  const es=[...S.papelera.values()].sort((a,b)=>(b.fecha||0)-(a.fecha||0));
+  const fila=e=>{
+    const que=e.tipo==='nota'?'Nota: '+(e.notaObj&&e.notaObj.titulo||'Sin título'):(e.item&&e.item.t||'(sin texto)')+((e.item&&e.item.c&&e.item.c.length)?' (con '+e.item.c.length+' subítem'+(e.item.c.length>1?'s':'')+')':'');
+    const de=e.tipo==='nota'?'':'de “'+(S.notas.get(e.nota)?.titulo||e.titulo||'una nota borrada')+'”';
+    const quedan=Math.max(0,DIAS_PAPELERA-Math.floor((Date.now()-(e.fecha||0))/864e5));
+    return`<div class="pap"><div><b>${esc(que)}</b><small>${esc(de)} · borrado el ${fechaCorta(e.fecha)} · se elimina en ${quedan} día${quedan===1?'':'s'}</small></div><div class="fila"><button class="btn chico" data-acc="restaurar" data-p="${esc(e.id)}">Recuperar</button><button class="btn chico peligro" data-acc="eliminar" data-p="${esc(e.id)}">Eliminar</button></div></div>`;
+  };
+  return`<header class="cab" style="--c:var(--mute)"><h1>Papelera</h1><div class="ruta" style="padding-bottom:14px">Lo borrado se puede recuperar durante ${DIAS_PAPELERA} días.</div></header><div class="cuerpo">${es.length?es.map(fila).join('')+`<p><button class="btn peligro" data-acc="vaciar">Vaciar papelera</button></p>`:'<div class="vacio">La papelera está vacía.</div>'}</div>`;
+}
 function tarjeta(n,r){
   const res=[];
   for(const b of n.bloques||[]){if(res.length>=5)break;if(b.tipo==='texto'&&b.texto.trim())res.push(b.texto.trim().split('\n').slice(0,3).join('\n'));if(b.tipo==='lista')for(const x of podar(b.items).slice(0,5))res.push('☐ '+x.it.t);if(b.tipo==='dibujo')res.push(b.fondo?'[imagen con anotaciones]':'[dibujo]')}
@@ -462,11 +534,15 @@ function vistaNota(){
 }
 function htmlBloque(b,i,tot){
   const ctr=`<div class="blh"><button class="ib" data-acc="bsubir" ${i?'':'disabled'} aria-label="Subir bloque">↑</button><button class="ib" data-acc="bbajar" ${i<tot-1?'':'disabled'} aria-label="Bajar bloque">↓</button><button class="ib peligro" data-acc="bborrar" aria-label="Borrar bloque">Quitar</button></div>`;
-  if(b.tipo==='dibujo')return`<div class="bl" data-b="${esc(b.id)}">${ctr}${herrDibujo(b)}<div class="hoja" style="aspect-ratio:1000/${Number(b.alto)||1400}">${b.fondo?`<img src="/_blob/${encodeURIComponent(b.fondo)}" alt="Imagen de fondo">`:''}<canvas data-dib="${esc(b.id)}" aria-label="Hoja para dibujar"></canvas></div></div>`;
+  if(b.tipo==='dibujo')return`<div class="bl" data-b="${esc(b.id)}">${ctr}${herrDibujo(b)}<div class="hoja" style="aspect-ratio:1000/${Number(b.alto)||1400}"><div class="lienzo">${b.fondo?`<img data-img="${esc(b.fondo)}" alt="Imagen de fondo">`:''}<canvas data-dib="${esc(b.id)}" aria-label="Hoja para dibujar"></canvas></div></div></div>`;
   if(b.tipo==='texto')return`<div class="bl" data-b="${esc(b.id)}">${ctr}<textarea class="texto" data-f="b:${esc(b.id)}" placeholder="Escribí acá…">${esc(b.texto)}</textarea></div>`;
-  return`<div class="bl" data-b="${esc(b.id)}">${ctr}${htmlItems(b.items,0)}<button class="mas" data-acc="additem">+ Ítem</button></div>`;
+  // Los ítems tildados del primer nivel van a "Hechos", plegado al final, con la fecha en que se tildaron.
+  const pend=b.items.filter(x=>!x.h),hechos=b.items.filter(x=>x.h);
+  return`<div class="bl" data-b="${esc(b.id)}">${ctr}${htmlItems(pend,0)}<button class="mas" data-acc="additem">+ Ítem</button>${hechos.length?`<details class="hechos" data-hb="${esc(b.id)}"${hechosAbiertos.has(b.id)?' open':''}><summary>Hechos (${hechos.length})</summary>${htmlItems(hechos,0)}</details>`:''}</div>`;
 }
-const htmlItems=(items,d)=>items.map(it=>`<div class="it${it.h?' ok':''}" data-i="${esc(it.id)}" style="--d:${d}">${it.c.length?`<button class="fold" data-acc="plegar" aria-label="${it.pl?'Desplegar':'Plegar'}">${it.pl?'▸':'▾'}</button>`:'<span class="fold"></span>'}<button class="chk" data-acc="tildar" aria-pressed="${!!it.h}" aria-label="Tildar"></button><textarea class="txt" rows="1" data-f="i:${esc(it.id)}" enterkeyhint="next">${esc(it.t)}</textarea></div>${it.c.length&&!it.pl?htmlItems(it.c,d+1):''}`).join('');
+const hechosAbiertos=new Set();
+document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.hb){if(d.open)hechosAbiertos.add(d.dataset.hb);else hechosAbiertos.delete(d.dataset.hb)}},true);
+const htmlItems=(items,d)=>items.map(it=>`<div class="it${it.h?' ok':''}" data-i="${esc(it.id)}" style="--d:${d}">${it.c.length?`<button class="fold" data-acc="plegar" aria-label="${it.pl?'Desplegar':'Plegar'}">${it.pl?'▸':'▾'}</button>`:'<span class="fold"></span>'}<button class="chk" data-acc="tildar" aria-pressed="${!!it.h}" aria-label="Tildar"></button><textarea class="txt" rows="1" data-f="i:${esc(it.id)}" enterkeyhint="next">${esc(it.t)}</textarea>${it.h&&it.hf&&d===0?`<small class="hf">${fechaCorta(it.hf)}</small>`:''}</div>${it.c.length&&!it.pl?htmlItems(it.c,d+1):''}`).join('');
 
 /* ---------- acciones ---------- */
 let deshacerFn=null,toastT;
@@ -492,11 +568,11 @@ function opItem(iid,op){
   else if(op==='bajar'){if(i>=arr.length-1)return;[arr[i+1],arr[i]]=[arr[i],arr[i+1]];keep()}
   else if(op==='borrar'||op==='retroceso'){
     if(op==='retroceso'&&(it.t||it.c.length))return;
-    const vis=visibles(b.items),k=vis.indexOf(iid),undo=(it.t.trim()||it.c.length)?respaldoNota(n):null;
-    arr.splice(i,1);if(!b.items.length)b.items.push(nuevoItem());
+    const vis=visibles(b.items),k=vis.indexOf(iid),pid=borrarItemAPapelera(n,iid);
     const prev=vis[k-1]&&buscarItem(n,vis[k-1])?vis[k-1]:visibles(b.items)[0];
     enfocar=prev?{k:'i:'+prev,s:null}:null;
-    if(undo)toast('Ítem borrado',undo);
+    if(pid)toast('Ítem enviado a la papelera',()=>{restaurar(pid);render()});
+    render();return;
   }
   normalizar(b.items);guardar('notas',n.id);render();
   function keep(){enfocar={k:'i:'+iid,s:document.activeElement?.selectionStart??0,e:document.activeElement?.selectionEnd??0}}
@@ -504,6 +580,14 @@ function opItem(iid,op){
 document.addEventListener('click',e=>{
   const t=e.target.closest('[data-acc]');if(!t)return;
   const acc=t.dataset.acc,n=notaAct(),r=ruta;
+  if(acc==='pborrar'){const nn=S.notas.get(t.dataset.n);if(!nn)return;const pid=borrarItemAPapelera(nn,t.dataset.i);render();toast('Pendiente enviado a la papelera',pid?()=>{restaurar(pid);render()}:null);return}
+  if(acc==='restaurar'){restaurar(t.dataset.p);render();toast('Recuperado: volvió a su lista.');return}
+  if(acc==='eliminar'){borrarDefinitivo(t.dataset.p);render();return}
+  if(acc==='vaciar'){
+    if(t.dataset.ok!=='1'){t.dataset.ok='1';t.textContent='Tocá de nuevo para vaciar (no se puede deshacer)';return}
+    for(const e2 of [...S.papelera.values()])borrarDefinitivo(e2.id);render();return;
+  }
+  if(acc==='cuenta'){if(salir)salir();return}
   if(acc==='tab'){const k=r.tipo+r.id;pestanas[k]=t.dataset.t;try{localStorage.setItem('np-tab-'+k,t.dataset.t)}catch(x){}render();return}
   if(acc==='nuevoap'){const id=nid();S.apartados.set(id,{id,nombre:'Nuevo apartado',color:COLORES[S.apartados.size%COLORES.length],orden:Math.max(0,...[...S.apartados.values()].map(a=>a.orden||0))+1});guardar('apartados',id,true);editando=true;enfocar={k:'',s:0};ir({tipo:'apartado',id});setTimeout(()=>{editando=true;render();const el=$('#ed-nombre');if(el){el.focus();el.select()}},30);return}
   if(acc==='nuevoproy'){const id=nid();S.proyectos.set(id,{id,nombre:'Nuevo proyecto',apartado:r.id});guardar('proyectos',id,true);ir({tipo:'proyecto',id});setTimeout(()=>{editando=true;render();const el=$('#ed-nombre');if(el){el.focus();el.select()}},30);return}
@@ -534,18 +618,19 @@ document.addEventListener('click',e=>{
   if(acc==='plegar'&&row){const rr=buscarItem(n,row.dataset.i);rr.it.pl=!rr.it.pl;guardar('notas',n.id);render();return}
   if(acc==='additem'&&b){const it=nuevoItem();const k=b.items.findIndex(x=>x.h);b.items.splice(k<0?b.items.length:k,0,it);enfocar={k:'i:'+it.id,s:0};guardar('notas',n.id);render();return}
   if(acc==='adddibujo'){n.bloques.push({id:nid(),tipo:'dibujo',alto:1400,fondo:''});guardar('notas',n.id);render();return}
-  if(acc==='addimagen'){if(modo!=='nube'){toast('Las imágenes necesitan la sincronización: abrí la página desde claude.ai.');return}const fi=$('#fimg');fi.dataset.n=n.id;fi.click();return}
+  if(acc==='addimagen'){const fi=$('#fimg');fi.dataset.n=n.id;fi.click();return}
   if(acc==='dcolor'){dib.c=t.dataset.c;dib.goma=false;guardarDib();marcarHerrDib();return}
   if(acc==='dgrosor'){dib.g=+t.dataset.g;dib.goma=false;guardarDib();marcarHerrDib();return}
   if(acc==='dgoma'){dib.goma=!dib.goma;guardarDib();marcarHerrDib();return}
-  if(acc==='ddedo'){dib.dedo=!dib.dedo;guardarDib();marcarHerrDib();return}
+  if(acc==='dlapiz'){dib.lapiz=!dib.lapiz;guardarDib();marcarHerrDib();return}
+  if(acc==='dzoom'){zoom[t.dataset.z]={s:1,tx:0,ty:0};aplicarZoom(t.dataset.z);const cv=document.querySelector('canvas[data-dib="'+CSS.escape(t.dataset.z)+'"]');if(cv)ajustar(cv);return}
   if(acc==='ddeshacer'&&b){deshacerDibujo(b.id);return}
   if(acc==='dalargar'&&b){b.alto=(Number(b.alto)||1400)+700;guardar('notas',n.id);render();return}
   if(acc==='addlista'||acc==='addtexto'){const nb=acc==='addlista'?{id:nid(),tipo:'lista',items:[nuevoItem()]}:{id:nid(),tipo:'texto',texto:''};n.bloques.push(nb);enfocar={k:acc==='addlista'?'i:'+nb.items[0].id:'b:'+nb.id,s:0};guardar('notas',n.id);render();return}
   if((acc==='bsubir'||acc==='bbajar')&&b){const i=n.bloques.indexOf(b),j=acc==='bsubir'?i-1:i+1;if(j<0||j>=n.bloques.length)return;[n.bloques[i],n.bloques[j]]=[n.bloques[j],n.bloques[i]];guardar('notas',n.id);render();return}
   if(acc==='bborrar'&&b){const undo=respaldoNota(n);n.bloques.splice(n.bloques.indexOf(b),1);guardar('notas',n.id);render();toast('Bloque quitado',undo);limpiarDibujos(n.id,[b]);return}
   if(acc==='fijar'){n.fijada=!n.fijada;guardar('notas',n.id);render();return}
-  if(acc==='borrarnota'){const copia=structuredClone(n),l=lugar(n);borrarDoc('notas',n.id);limpiarDibujos(n.id,copia.bloques);notaAbierta='';ir(l.p?{tipo:'proyecto',id:l.p}:l.a?{tipo:'apartado',id:l.a}:{tipo:'todo',id:''});toast('Nota borrada',()=>{S.notas.set(copia.id,copia);borrados.delete('notas/'+copia.id);guardar('notas',copia.id,true);ir({tipo:'nota',id:copia.id})});return}
+  if(acc==='borrarnota'){const copia=structuredClone(n),l=lugar(n);const pid=aPapelera({tipo:'nota',notaObj:copia});borrarDoc('notas',n.id);notaAbierta='';ir(l.p?{tipo:'proyecto',id:l.p}:l.a?{tipo:'apartado',id:l.a}:{tipo:'todo',id:''});toast('Nota enviada a la papelera',()=>{restaurar(pid);ir({tipo:'nota',id:copia.id})});return}
 });
 document.addEventListener('change',e=>{
   const t=e.target;
@@ -597,31 +682,34 @@ addEventListener('online',estado);addEventListener('offline',estado);
 /* ---------- dibujo con lápiz ----------
    La hoja mide 1000 unidades de ancho (el alto lo da el bloque), así el dibujo se ve igual en el celular y en la compu.
    Cada trazo se guarda como "color grosor:x,y,presión,x,y,presión…" y los trazos de una hoja se separan con "|".
-   El lápiz dibuja y el dedo mueve la página (salvo que se active "Con el dedo"); mientras se usa el lápiz,
-   el dedo y la palma se ignoran. */
+   Como en la app de notas de Motorola: con "Lápiz activo", un contacto (el lápiz o un dedo) dibuja y dos dedos
+   mueven la hoja y hacen zoom. Con el lápiz apagado, un dedo mueve la página. Un lápiz activo con presión
+   (pointerType "pen") dibuja siempre, y mientras se usa se ignora la palma. */
 const DCOL=['#15181c','#d9361e','#1d4ed8','#15803d'],DGR=[3,6,14];
-const dib={c:DCOL[0],g:1,goma:false,dedo:false};
-try{Object.assign(dib,JSON.parse(localStorage.getItem('np-dib')||'{}'))}catch(e){}
+const dib={c:DCOL[0],g:1,goma:false,lapiz:true};
+try{const g=JSON.parse(localStorage.getItem('np-dib')||'{}');delete g.dedo;Object.assign(dib,g)}catch(e){}
 function guardarDib(){try{localStorage.setItem('np-dib',JSON.stringify(dib))}catch(e){}}
-let trazo=null,dedoScroll=null,ultimoLapiz=0,desTrazos=null,notaTrazos='';
-const parsed=new Map(),deshDib={};
+let trazo=null,gesto=null,dedoScroll=null,ultimoLapiz=0,desTrazos=null,desImgs=null,notaTrazos='';
+const parsed=new Map(),deshDib={},punteros=new Map(),zoom={};
 function herrDibujo(b){
-  return`<div class="dtools">${DCOL.map(c=>`<button class="sw" style="--c:${c}" data-acc="dcolor" data-c="${c}" aria-label="Color" aria-pressed="${!dib.goma&&dib.c===c}"></button>`).join('')}<span class="sep"></span>${DGR.map((g,i)=>`<button class="gr" data-acc="dgrosor" data-g="${i}" aria-label="Grosor ${i+1}" aria-pressed="${!dib.goma&&dib.g===i}"><i style="width:${4+i*4}px;height:${4+i*4}px"></i></button>`).join('')}<span class="sep"></span><button class="tg" data-acc="dgoma" aria-pressed="${dib.goma}">Goma</button><button class="tg" data-acc="ddeshacer">Deshacer</button><button class="tg" data-acc="ddedo" aria-pressed="${dib.dedo}">Con el dedo</button>${b.fondo?'':'<button class="tg" data-acc="dalargar">Alargar hoja</button>'}</div>`;
+  const z=zoom[b.id];
+  return`<div class="dtools">${DCOL.map(c=>`<button class="sw" style="--c:${c}" data-acc="dcolor" data-c="${c}" aria-label="Color" aria-pressed="${!dib.goma&&dib.c===c}"></button>`).join('')}<span class="sep"></span>${DGR.map((g,i)=>`<button class="gr" data-acc="dgrosor" data-g="${i}" aria-label="Grosor ${i+1}" aria-pressed="${!dib.goma&&dib.g===i}"><i style="width:${4+i*4}px;height:${4+i*4}px"></i></button>`).join('')}<span class="sep"></span><button class="tg" data-acc="dgoma" aria-pressed="${dib.goma}">Goma</button><button class="tg" data-acc="ddeshacer">Deshacer</button><button class="tg" data-acc="dlapiz" aria-pressed="${dib.lapiz}">Lápiz activo</button><button class="tg" data-acc="dzoom" data-z="${esc(b.id)}"${z&&z.s>1?'':' hidden'}>Ver hoja entera</button>${b.fondo?'':'<button class="tg" data-acc="dalargar">Alargar hoja</button>'}</div>`;
 }
 function marcarHerrDib(){
   for(const x of document.querySelectorAll('[data-acc=dcolor]'))x.setAttribute('aria-pressed',!dib.goma&&dib.c===x.dataset.c);
   for(const x of document.querySelectorAll('[data-acc=dgrosor]'))x.setAttribute('aria-pressed',!dib.goma&&dib.g===+x.dataset.g);
   for(const x of document.querySelectorAll('[data-acc=dgoma]'))x.setAttribute('aria-pressed',dib.goma);
-  for(const x of document.querySelectorAll('[data-acc=ddedo]'))x.setAttribute('aria-pressed',dib.dedo);
+  for(const x of document.querySelectorAll('[data-acc=dlapiz]'))x.setAttribute('aria-pressed',dib.lapiz);
 }
 const serT=t=>t.c+' '+t.w+':'+t.p.join(',');
 const parseD=d=>String(d||'').split('|').filter(Boolean).map(s=>{const[h,pp]=s.split(':'),[c,w]=h.split(' ');return{c:/^#[0-9a-f]{6}$/i.test(c)?c:'#15181c',w:+w||6,p:pp?pp.split(',').map(Number):[]}});
 function trazosChunk(ch){let c=parsed.get(ch.id);if(!c||c.d!==ch.d){c={d:ch.d,strokes:parseD(ch.d)};parsed.set(ch.id,c)}return c.strokes}
 const chunksDe=bid=>[...S.trazos.values()].filter(t=>t.bloque===bid).sort((a,b)=>a.k-b.k);
 const trazosDe=bid=>chunksDe(bid).flatMap(trazosChunk);
+// Un documento de Firestore admite hasta 1 MiB: cada hoja se parte en documentos de ~600 mil caracteres.
 function agregarTrazo(bid,t){
   let ch=chunksDe(bid).pop();
-  if(!ch||ch.d.length>180000){const k=ch?ch.k+1:0;ch={id:bid+'~'+k,bloque:bid,nota:notaAbierta,k,d:''};S.trazos.set(ch.id,ch)}
+  if(!ch||ch.d.length>600000){const k=ch?ch.k+1:0;ch={id:bid+'~'+k,bloque:bid,nota:notaAbierta,k,d:''};S.trazos.set(ch.id,ch)}
   const arr=trazosChunk(ch);ch.d+=(ch.d?'|':'')+serT(t);arr.push(t);parsed.set(ch.id,{d:ch.d,strokes:arr});guardar('trazos',ch.id);
 }
 function quitarTrazos(bid,lista){
@@ -636,8 +724,21 @@ function pintar(cv){
   const ctx=cv.getContext('2d'),k=cv.width/1000;ctx.clearRect(0,0,cv.width,cv.height);ctx.lineCap='round';ctx.lineJoin='round';
   for(const t of trazosDe(cv.dataset.dib))for(let i=0;i<t.p.length/3;i++)seg(ctx,t,i,k);
 }
-function ajustar(cv){const r=cv.getBoundingClientRect(),q=Math.min(2,devicePixelRatio||1),W=Math.round(r.width*q),H=Math.round(r.height*q);if(!W)return;if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}pintar(cv)}
-const roHojas=new ResizeObserver(ents=>{if(trazo)return;for(const en of ents){const cv=en.target.querySelector('canvas');if(cv)ajustar(cv)}});
+// La resolución del lienzo sigue al zoom, así el trazo se ve nítido al ampliar (con un tope para no gastar memoria).
+function ajustar(cv){
+  const r=cv.getBoundingClientRect();if(!r.width)return;
+  const q=Math.min(2,devicePixelRatio||1,4096/r.width,4096/r.height),W=Math.round(r.width*q),H=Math.round(r.height*q);
+  if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}pintar(cv);
+}
+const roHojas=new ResizeObserver(ents=>{if(trazo||gesto)return;for(const en of ents){const cv=en.target.querySelector('canvas');if(cv){aplicarZoom(cv.dataset.dib);ajustar(cv)}}});
+function aplicarZoom(bid){
+  const cv=document.querySelector('canvas[data-dib="'+CSS.escape(bid)+'"]');if(!cv)return;
+  const hoja=cv.closest('.hoja'),lz=cv.parentElement,z=zoom[bid]||{s:1,tx:0,ty:0},W=hoja.clientWidth,H=hoja.clientHeight;
+  z.s=Math.min(5,Math.max(1,z.s));z.tx=Math.min(0,Math.max(W*(1-z.s),z.tx));z.ty=Math.min(0,Math.max(H*(1-z.s),z.ty));
+  if(z.s<=1.001){z.s=1;z.tx=0;z.ty=0}
+  zoom[bid]=z;lz.style.transform=z.s===1?'':`translate(${z.tx}px,${z.ty}px) scale(${z.s})`;
+  const bz=document.querySelector('[data-acc=dzoom][data-z="'+CSS.escape(bid)+'"]');if(bz)bz.hidden=z.s===1;
+}
 const ptoDe=(cv,e)=>{const r=cv.getBoundingClientRect(),k=1000/r.width;return[Math.round((e.clientX-r.left)*k),Math.round((e.clientY-r.top)*k),e.pointerType==='pen'&&e.pressure>0?Math.max(1,Math.min(9,Math.round(e.pressure*9))):5]};
 function agregarPunto(e){
   const pt=ptoDe(trazo.cv,e);
@@ -650,56 +751,100 @@ function agregarPunto(e){
   if(n){const dx=pt[0]-p[n-3],dy=pt[1]-p[n-2];if(dx*dx+dy*dy<4)return}
   p.push(...pt);const ctx=trazo.cv.getContext('2d');ctx.lineCap='round';ctx.lineJoin='round';seg(ctx,trazo.t,p.length/3-1,trazo.cv.width/1000);
 }
+function empezarTrazo(cv,e,toque){
+  e.preventDefault();capturar(cv,e);
+  trazo={cv,bid:cv.dataset.dib,id:e.pointerId,goma:dib.goma,toque,t0:Date.now(),t:{c:dib.c,w:DGR[dib.g]||6,p:[]},borrados:[]};
+  agregarPunto(e);
+}
 function terminarTrazo(){
   const t=trazo;trazo=null;const pila=deshDib[t.bid]||(deshDib[t.bid]=[]);
   if(t.goma){if(t.borrados.length)pila.push({borrados:t.borrados})}
   else if(t.t.p.length>=3){agregarTrazo(t.bid,t.t);pila.push({agregado:t.t})}
 }
+// El primer dedo de un gesto de dos dedos no tiene que dejar marca: se descarta lo que llegó a dibujar.
+function cancelarTrazo(){const t=trazo;trazo=null;if(t.goma)for(const s of t.borrados)agregarTrazo(t.bid,s);pintar(t.cv)}
 function deshacerDibujo(bid){
   const op=(deshDib[bid]||[]).pop();if(!op){toast('No hay nada para deshacer en esta hoja.');return}
   if(op.agregado)quitarTrazos(bid,[op.agregado]);else for(const s of op.borrados)agregarTrazo(bid,s);
   const cv=document.querySelector('canvas[data-dib="'+CSS.escape(bid)+'"]');if(cv)pintar(cv);
 }
 const capturar=(cv,e)=>{try{cv.setPointerCapture(e.pointerId)}catch(x){}};
+const dedosEn=bid=>[...punteros.values()].filter(p=>p.bid===bid);
+function datosGesto(bid,hoja){
+  const[a,b]=dedosEn(bid),r=hoja.getBoundingClientRect();
+  return{mx:(a.x+b.x)/2-r.left,my:(a.y+b.y)/2-r.top,cy:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)||1};
+}
+function empezarGesto(bid,hoja){
+  const g=datosGesto(bid,hoja),z=zoom[bid]||{s:1,tx:0,ty:0};
+  gesto={bid,hoja,d0:g.d,s0:z.s,cx:(g.mx-z.tx)/z.s,cy0:(g.my-z.ty)/z.s,ultY:g.cy};
+}
+function moverGesto(){
+  const g=datosGesto(gesto.bid,gesto.hoja),s=Math.min(5,Math.max(1,gesto.s0*g.d/gesto.d0));
+  if(s<=1.03&&gesto.s0<=1.001){window.scrollBy(0,gesto.ultY-g.cy);gesto.ultY=g.cy;return}
+  zoom[gesto.bid]={s,tx:g.mx-gesto.cx*s,ty:g.my-gesto.cy0*s};aplicarZoom(gesto.bid);gesto.ultY=g.cy;
+}
+function terminarGesto(){const bid=gesto.bid;gesto=null;aplicarZoom(bid);const cv=document.querySelector('canvas[data-dib="'+CSS.escape(bid)+'"]');if(cv)ajustar(cv)}
 const main_=$('#main');
 main_.addEventListener('pointerdown',e=>{
   const cv=e.target.closest('canvas[data-dib]');if(!cv)return;
-  if(e.pointerType==='pen')ultimoLapiz=Date.now();
-  if(e.pointerType==='touch'&&!dib.dedo){if(!trazo&&Date.now()-ultimoLapiz>1500){dedoScroll={id:e.pointerId,y:e.clientY};capturar(cv,e)}return}
-  if(e.pointerType==='mouse'&&e.button!==0)return;
-  if(trazo)return;
+  const bid=cv.dataset.dib;
+  if(e.pointerType==='pen'){ultimoLapiz=Date.now();if(!trazo&&!gesto)empezarTrazo(cv,e,false);return}
+  if(e.pointerType==='mouse'){if(e.button===0&&!trazo)empezarTrazo(cv,e,false);return}
+  if(trazo&&!trazo.toque)return; // se está usando un lápiz activo: la palma no cuenta
   e.preventDefault();capturar(cv,e);
-  trazo={cv,bid:cv.dataset.dib,id:e.pointerId,goma:dib.goma,t:{c:dib.c,w:DGR[dib.g]||6,p:[]},borrados:[]};
-  agregarPunto(e);
+  punteros.set(e.pointerId,{x:e.clientX,y:e.clientY,bid});
+  if(dedosEn(bid).length>=2){
+    if(trazo){if(Date.now()-trazo.t0<400)cancelarTrazo();else terminarTrazo()}
+    dedoScroll=null;if(!gesto)empezarGesto(bid,cv.closest('.hoja'));return;
+  }
+  if(gesto)return;
+  if(dib.lapiz&&Date.now()-ultimoLapiz>1500)empezarTrazo(cv,e,true);
+  else dedoScroll={id:e.pointerId,y:e.clientY};
 });
 main_.addEventListener('pointermove',e=>{
+  const p=punteros.get(e.pointerId);if(p){p.x=e.clientX;p.y=e.clientY}
+  if(gesto&&p){if(dedosEn(gesto.bid).length>=2)moverGesto();return}
   if(dedoScroll&&e.pointerId===dedoScroll.id){window.scrollBy(0,dedoScroll.y-e.clientY);dedoScroll.y=e.clientY;return}
   if(!trazo||e.pointerId!==trazo.id)return;
   if(e.pointerType==='pen')ultimoLapiz=Date.now();
   const evs=e.getCoalescedEvents?e.getCoalescedEvents():[];for(const ev of evs.length?evs:[e])agregarPunto(ev);
 });
 for(const ev of ['pointerup','pointercancel'])main_.addEventListener(ev,e=>{
-  if(dedoScroll&&e.pointerId===dedoScroll.id)dedoScroll=null;
   if(trazo&&e.pointerId===trazo.id)terminarTrazo();
+  if(dedoScroll&&e.pointerId===dedoScroll.id)dedoScroll=null;
+  if(punteros.delete(e.pointerId)&&gesto&&dedosEn(gesto.bid).length<2)terminarGesto();
 });
+/* Trazos e imágenes se cargan solo para la nota abierta. */
+function escucharDeNota(col,nn,alCambiar){
+  return db.collection(col).where('nota','==',nn).onSnapshot(snap=>{
+    const vistos=new Set(),cambiados=new Set();
+    for(const d of snap.docs){
+      const k=col+'/'+d.id,loc=S[col].get(d.id);vistos.add(d.id);
+      if(borrados.has(k)||(loc&&(sucio.has(k)||escribiendo.has(k))))continue;
+      const o={...structuredClone(d.data()),id:d.id};o.d=String(o.d||'');o.k=Number(o.k)||0;
+      if(!loc||loc.d!==o.d){S[col].set(d.id,o);cambiados.add(o.bloque||d.id)}
+    }
+    if(!snap.metadata.fromCache)for(const [id,o] of S[col])if(o.nota===nn&&!vistos.has(id)){const k=col+'/'+id;if(!sucio.has(k)&&!escribiendo.has(k)){S[col].delete(id);cambiados.add(o.bloque||id)}}
+    if(cambiados.size)alCambiar(cambiados);
+  },()=>aviso('Se cortó la sincronización de los dibujos. Recargá la página.'));
+}
 function suscribirTrazos(nn){
   if(notaTrazos===nn)return;
   if(desTrazos){desTrazos();desTrazos=null}
+  if(desImgs){desImgs();desImgs=null}
   notaTrazos=nn;if(modo!=='nube'||!nn)return;
-  desTrazos=db.collection('trazos').where('nota','==',nn).onSnapshot(snap=>{
-    const vistos=new Set(),cambiados=new Set();
-    for(const d of snap.docs){
-      const k='trazos/'+d.id,loc=S.trazos.get(d.id);vistos.add(d.id);
-      if(borrados.has(k)||(loc&&(sucio.has(k)||escribiendo.has(k))))continue;
-      const o={...structuredClone(d.data()),id:d.id};o.d=String(o.d||'');o.k=Number(o.k)||0;
-      if(!loc||loc.d!==o.d){S.trazos.set(d.id,o);cambiados.add(o.bloque)}
-    }
-    if(!snap.metadata.fromCache)for(const [id,o] of S.trazos)if(o.nota===nn&&!vistos.has(id)){const k='trazos/'+id;if(!sucio.has(k)&&!escribiendo.has(k)){S.trazos.delete(id);cambiados.add(o.bloque)}}
-    if(!trazo)for(const bid of cambiados){const cv=document.querySelector('canvas[data-dib="'+CSS.escape(bid)+'"]');if(cv)pintar(cv)}
-  },()=>aviso('Se cortó la sincronización de los dibujos. Recargá la página.'));
+  desTrazos=escucharDeNota('trazos',nn,cambiados=>{if(!trazo)for(const bid of cambiados){const cv=document.querySelector('canvas[data-dib="'+CSS.escape(bid)+'"]');if(cv)pintar(cv)}});
+  desImgs=escucharDeNota('imagenes',nn,()=>ponerImagenes());
 }
-// Al quitar un dibujo o borrar su nota, sus trazos y su imagen se borran recién cuando ya no se puede deshacer.
-function limpiarDibujos(notaId,bloques){
+function ponerImagenes(){
+  for(const img of document.querySelectorAll('#main img[data-img]')){
+    const o=S.imagenes.get(img.dataset.img);
+    if(o&&/^data:image\/(jpeg|png|webp);base64,/.test(o.d)&&img.src!==o.d)img.src=o.d;
+  }
+}
+// Al quitar un dibujo, o al eliminar una nota de la papelera, se borran sus trazos y su imagen.
+// Al quitar un bloque se espera a que ya no se pueda deshacer.
+function limpiarDibujos(notaId,bloques,espera=9000){
   const dibs=bloques.filter(b=>b.tipo==='dibujo');if(!dibs.length)return;
   setTimeout(async()=>{
     const n=S.notas.get(notaId);
@@ -708,24 +853,29 @@ function limpiarDibujos(notaId,bloques){
       let ids=chunksDe(b.id).map(t=>t.id);
       if(modo==='nube'){try{const q=await db.collection('trazos').where('bloque','==',b.id).get();ids=[...new Set([...ids,...q.docs.map(d=>d.id)])]}catch(e){}}
       for(const id of ids)borrarDoc('trazos',id);
-      if(b.fondo&&modo==='nube'){try{const as=await window.claude.use('assets');if(as)await as.delete(b.fondo)}catch(e){}}
+      if(b.fondo)borrarDoc('imagenes',b.fondo);
     }
-  },9000);
+  },espera);
 }
-async function subirImagen(f){
-  const as=await window.claude.use('assets');if(!as)throw{code:'sin permiso para subir archivos'};
+/* Las fotos se achican y se guardan como JPEG dentro de la base (un documento admite hasta 1 MiB),
+   así no hace falta el almacenamiento de archivos de Firebase, que pide el plan pago. */
+async function subirImagen(f,notaId){
   const bmp=await createImageBitmap(f,{imageOrientation:'from-image'});
-  const k=Math.min(1,2000/Math.max(bmp.width,bmp.height)),c=document.createElement('canvas');
-  c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
-  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
-  const up=await as.upload(blob);
-  return{id:up.id,alto:Math.round(1000*c.height/c.width)};
+  let lado=1600,q=.8,url='',c;
+  for(let i=0;i<8;i++){
+    const k=Math.min(1,lado/Math.max(bmp.width,bmp.height));c=document.createElement('canvas');
+    c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+    url=c.toDataURL('image/jpeg',q);if(url.length<900000)break;
+    if(q>.55)q-=.1;else lado=Math.round(lado*.8);
+  }
+  const id=nid();S.imagenes.set(id,{id,nota:notaId,d:url});guardar('imagenes',id,true);
+  return{id,alto:Math.round(1000*c.height/c.width)};
 }
 $('#fimg').addEventListener('change',async e=>{
   const fi=e.target,f=fi.files[0],n=S.notas.get(fi.dataset.n);fi.value='';if(!f||!n)return;
-  toast('Subiendo imagen…');
-  try{const r=await subirImagen(f);n.bloques.push({id:nid(),tipo:'dibujo',alto:r.alto,fondo:r.id});guardar('notas',n.id);render();toast('Imagen agregada: escribí encima con el lápiz.')}
-  catch(x){toast('No se pudo subir la imagen ('+(x&&(x.code||x.message)||'error')+').')}
+  toast('Preparando la imagen…');
+  try{const r=await subirImagen(f,n.id);n.bloques.push({id:nid(),tipo:'dibujo',alto:r.alto,fondo:r.id});guardar('notas',n.id);render();toast('Imagen agregada: escribí encima con el lápiz.')}
+  catch(x){toast('No se pudo agregar la imagen ('+(x&&(x.code||x.message)||'error')+').')}
 });
 
 /* ---------- importar de Keep y respaldo ---------- */
@@ -778,8 +928,9 @@ async function copiarRespaldo(){
 
 ruta=leerRuta();
 render();
-iniciar();
 }
 </script>
+<script type="module" src="datos.js"></script>
+<script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>
 </html>

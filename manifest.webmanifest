@@ -1,0 +1,17 @@
+{
+  "name": "Notas y pendientes",
+  "short_name": "Pendientes",
+  "description": "Listas de pendientes por proyecto, notas, dibujos e imágenes anotadas.",
+  "lang": "es-AR",
+  "start_url": "./#todo",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#f26a1b",
+  "icons": [
+    { "src": "iconos/icono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "iconos/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "iconos/icono-mascara-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
