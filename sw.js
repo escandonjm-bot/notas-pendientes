@@ -2,7 +2,7 @@
 // Los datos no pasan por acá (Firestore tiene su propia caché); solo los archivos de la app,
 // la biblioteca de Firebase y las tipografías.
 // Al publicar una versión nueva, cambiar VERSION para que los teléfonos la descarguen.
-const VERSION = 'np-v4';
+const VERSION = 'np-v5';
 const PROPIOS = ['./', './index.html', './datos.js', './firebase-config.js', './manifest.webmanifest',
   './iconos/icono-192.png', './iconos/icono-512.png'];
 
