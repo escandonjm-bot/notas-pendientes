@@ -16,11 +16,16 @@ App personal para reemplazar Google Keep: listas de pendientes anidadas por apar
 ## Datos (Firestore, bajo `usuarios/<uid>/`)
 
 - `apartados` {nombre, color, orden} · `proyectos` {nombre, apartado}
-- `notas` {titulo, a, p, fijada, principal, bloques[], creado, actualizado}
-  - lista: {id, tipo:'lista', items:[{id, t, h, hf, c:[...], pl}]} (h = tildado, hf = fecha en que se tildó)
+- `notas` {titulo, a, p, fijada, principal, lista, bloques[], creado, actualizado}
+  - `lista: true` = nota creada como lista de pendientes: aparece en la vista Pendientes del apartado aunque esté vacía.
+    La vista Pendientes de un apartado o proyecto junta todas sus listas.
+  - lista: {id, tipo:'lista', items:[{id, t, h, hf, c:[...], pl, adj, ref}]} (h = tildado, hf = fecha en que se tildó)
+    - adj: hojas adjuntas al ítem (dibujos o imágenes anotadas), cada una {id, alto, fondo, mini}
+    - ref: id de otra nota ("→ Ver nota")
   - texto: {id, tipo:'texto', texto}
-  - dibujo: {id, tipo:'dibujo', alto, fondo} (fondo = id de imagen, o vacío para hoja en blanco)
-- `trazos` {bloque, nota, k, d}: trazos de una hoja, "color grosor:x,y,presión,…" separados por "|"; hoja de 1000 de ancho.
+  - dibujo: {id, tipo:'dibujo', alto, fondo, mini} (fondo = id de imagen, o vacío para hoja en blanco)
+  - mini: miniatura JPEG chica (data URL) del dibujo, para mostrarla sin cargar los trazos.
+- `trazos` {bloque, nota, k, d}: trazos de una hoja (bloque = id de la hoja, sea bloque o adjunto), "color grosor:x,y,presión,…" separados por "|"; hoja de 1000 de ancho.
 - `imagenes` {nota, d}: foto como JPEG en base64 (máx. ~900 KB por documento).
 - `papelera` {tipo:'item'|'nota', fecha, …}: lo borrado, recuperable 30 días.
 
