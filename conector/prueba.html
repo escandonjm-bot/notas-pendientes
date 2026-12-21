@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Prueba del conector</title>
+<style>body{font:14px/1.4 ui-monospace,monospace;margin:16px}pre{white-space:pre-wrap}.mal{color:#c00}.ok{color:#080}</style></head>
+<body><h1>Prueba del conector (Firestore y Cloudflare simulados)</h1><pre id="s"></pre>
+<script type="module">
+/* Prueba de punta a punta de worker.js en el navegador, sin red: Firestore, el token de Google y el
+   almacenamiento KV de Cloudflare se simulan. Sirve para revisar el flujo OAuth y cada herramienta. */
+import worker from './worker.js';
+const salida = document.getElementById('s');
+let fallas = 0;
+const log = (t, cls) => { const e = document.createElement('div'); if (cls) e.className = cls; e.textContent = t; salida.appendChild(e); };
+const verificar = (cond, que) => { if (!cond) fallas++; log((cond ? '✔ ' : '✘ ') + que, cond ? 'ok' : 'mal'); };
+
+// --- clave de cuenta de servicio de prueba (RSA generada acá) ---
+const par = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+const pk = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey('pkcs8', par.privateKey))));
+const SA = { project_id: 'proyecto-prueba', client_email: 'sa@prueba', private_key: `-----BEGIN PRIVATE KEY-----\n${pk.match(/.{1,64}/g).join('\n')}\n-----END PRIVATE KEY-----\n` };
+
+// --- KV simulado ---
+const kv = new Map();
+const NP_KV = { get: async k => kv.has(k) ? kv.get(k) : null, put: async (k, v) => { kv.set(k, v); }, delete: async k => { kv.delete(k); } };
+const env = { NP_KV, FRASE: 'frase de prueba', UID: 'u1', CLAVE_SA: JSON.stringify(SA) };
+
+// --- Firestore REST simulado ---
+const docs = new Map();
+const base = 'https://firestore.googleapis.com/v1/projects/proyecto-prueba/databases/(default)/documents';
+let reloj = 0, choqueUnaVez = false;
+const fetchReal = window.fetch;
+window.fetch = async (url, op = {}) => {
+  url = String(url);
+  const r = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
+  if (url.startsWith('https://oauth2.googleapis.com/token')) return r({ access_token: 'tok-google', expires_in: 3600 });
+  if (!url.startsWith(base)) return fetchReal(url, op);
+  const resto = url.slice(base.length);
+  if (resto === ':commit') {
+    const c = JSON.parse(op.body);
+    for (const w of c.writes) {
+      const nombre = w.update.name, previo = docs.get(nombre);
+      if (w.currentDocument && (choqueUnaVez || !previo || previo.updateTime !== w.currentDocument.updateTime)) {
+        choqueUnaVez = false;
+        return r({ error: { status: 'FAILED_PRECONDITION', message: 'cambió' } }, 400);
+      }
+      docs.set(nombre, { name: nombre, fields: w.update.fields, updateTime: 't' + (++reloj) });
+    }
+    return r({});
+  }
+  const ruta = resto.split('?')[0].slice(1).split('/'), nombre = 'projects/proyecto-prueba/databases/(default)/documents/' + ruta.join('/');
+  if (ruta.length % 2 === 1) { // colección
+    const pre = nombre + '/';
+    return r({ documents: [...docs.values()].filter(d => d.name.startsWith(pre) && !d.name.slice(pre.length).includes('/')) });
+  }
+  return docs.has(nombre) ? r(docs.get(nombre)) : r({ error: { status: 'NOT_FOUND', message: 'no' } }, 404);
+};
+const leerDoc = (col, id) => { const d = docs.get(`projects/proyecto-prueba/databases/(default)/documents/usuarios/u1/${col}/${id}`); return d; };
+const docsDe = col => [...docs.values()].filter(d => d.name.includes(`/usuarios/u1/${col}/`));
+
+// --- llamar al worker ---
+const W = 'https://conector.prueba';
+const llamar = (ruta, op = {}) => worker.fetch(new Request(W + ruta, op), env);
+const b64url = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+try {
+  // OAuth
+  let res = await llamar('/.well-known/oauth-protected-resource');
+  verificar((await res.json()).authorization_servers[0] === W, 'metadatos del recurso');
+  res = await llamar('/.well-known/oauth-authorization-server');
+  verificar((await res.json()).registration_endpoint === W + '/register', 'metadatos OAuth');
+  res = await llamar('/mcp', { method: 'POST', body: '{}' });
+  verificar(res.status === 401 && /resource_metadata/.test(res.headers.get('WWW-Authenticate')), '/mcp sin token → 401 con resource_metadata');
+  res = await llamar('/register', { method: 'POST', body: JSON.stringify({ client_name: 'Claude', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] }) });
+  const cliente = await res.json();
+  verificar(res.status === 201 && cliente.client_id, 'registro dinámico de cliente');
+  const verificador = 'v'.repeat(50), desafio = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verificador)));
+  const q = new URLSearchParams({ client_id: cliente.client_id, redirect_uri: 'https://claude.ai/api/mcp/auth_callback', response_type: 'code', code_challenge: desafio, code_challenge_method: 'S256', state: 'st1' });
+  res = await llamar('/authorize?' + q);
+  verificar(res.status === 200 && /Frase secreta/.test(await res.text()), 'página de autorización pide la frase');
+  const form = f => { const fd = new FormData(); for (const [k, v] of Object.entries(f)) fd.append(k, v); return fd; };
+  res = await llamar('/authorize', { method: 'POST', body: form({ ...Object.fromEntries(q), frase: 'mal', decision: 'permitir' }), redirect: 'manual' });
+  verificar(res.status === 200 && /no es correcta/.test(await res.text()), 'frase incorrecta rechazada');
+  res = await llamar('/authorize', { method: 'POST', body: form({ ...Object.fromEntries(q), redirect_uri: 'https://malo.com/cb', frase: 'frase de prueba', decision: 'permitir' }), redirect: 'manual' });
+  verificar(res.status === 400, 'redirect_uri no registrada rechazada');
+  res = await llamar('/authorize', { method: 'POST', body: form({ ...Object.fromEntries(q), frase: 'frase de prueba', decision: 'permitir' }), redirect: 'manual' });
+  const vuelta = new URL(res.headers.get('Location'));
+  verificar(res.status === 302 && vuelta.searchParams.get('state') === 'st1' && vuelta.searchParams.get('code'), 'frase correcta → código');
+  const tokenForm = f => new URLSearchParams(f);
+  res = await llamar('/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: tokenForm({ grant_type: 'authorization_code', code: vuelta.searchParams.get('code'), code_verifier: 'otro', client_id: cliente.client_id, redirect_uri: 'https://claude.ai/api/mcp/auth_callback' }) });
+  verificar(res.status === 400, 'PKCE incorrecto rechazado (y el código ya no sirve)');
+  res = await llamar('/authorize', { method: 'POST', body: form({ ...Object.fromEntries(q), frase: 'frase de prueba', decision: 'permitir' }), redirect: 'manual' });
+  const codigo = new URL(res.headers.get('Location')).searchParams.get('code');
+  res = await llamar('/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: tokenForm({ grant_type: 'authorization_code', code: codigo, code_verifier: verificador, client_id: cliente.client_id, redirect_uri: 'https://claude.ai/api/mcp/auth_callback' }) });
+  let tok = await res.json();
+  verificar(tok.access_token && tok.refresh_token, 'token de acceso y de renovación');
+  res = await llamar('/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: tokenForm({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: cliente.client_id }) });
+  const tok2 = await res.json();
+  verificar(tok2.access_token && tok2.refresh_token !== tok.refresh_token, 'renovación con rotación');
+  res = await llamar('/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: tokenForm({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: cliente.client_id }) });
+  verificar(res.status === 400, 'token de renovación viejo ya no sirve');
+  tok = tok2;
+
+  // MCP
+  let nid = 1;
+  const rpc = async (method, params) => {
+    const r = await llamar('/mcp', { method: 'POST', headers: { authorization: 'Bearer ' + tok.access_token, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: nid++, method, params }) });
+    return r.json();
+  };
+  const tool = async (name, args) => { const r = await rpc('tools/call', { name, arguments: args }); const t = r.result.content[0].text; log('  ' + name + ' → ' + t.replace(/\n/g, '\n    ')); return r.result; };
+  const ini = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'prueba', version: '1' } });
+  verificar(ini.result.serverInfo.name === 'notas-pendientes', 'initialize');
+  res = await llamar('/mcp', { method: 'POST', headers: { authorization: 'Bearer ' + tok.access_token }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+  verificar(res.status === 202, 'notificación → 202');
+  const lista = await rpc('tools/list', {});
+  verificar(lista.result.tools.length === 16, 'tools/list (' + lista.result.tools.length + ' herramientas)');
+
+  let r = await tool('nuevo_apartado', { nombre: 'AESA' });
+  verificar(!r.isError, 'nuevo_apartado');
+  r = await tool('nuevo_apartado', { nombre: 'aesa' });
+  verificar(r.isError, 'apartado repetido rechazado');
+  r = await tool('nuevo_proyecto', { nombre: 'LANor 2', en: 'AESA' });
+  verificar(!r.isError, 'nuevo_proyecto');
+  r = await tool('nueva_lista', { titulo: 'Presentación fundaciones', en: 'AESA', items: ['Armar láminas', 'Pedir datos de suelo'] });
+  verificar(!r.isError, 'nueva_lista');
+  r = await tool('agregar_pendientes', { textos: ['Revisar cómputo'], lista: 'presentacion' });
+  verificar(!r.isError && /Presentación fundaciones/.test(r.content[0].text), 'agregar a lista por parte del título sin acento');
+  r = await tool('agregar_pendientes', { textos: ['Llamar a Obarrio'], en: 'AESA' });
+  verificar(/Pendientes de AESA/.test(r.content[0].text), 'agregar sin lista → crea "Pendientes de AESA"');
+  r = await tool('agregar_pendientes', { textos: ['Otro'], en: 'AESA' });
+  verificar(docsDe('notas').length === 2, 'segunda vez reutiliza la lista principal');
+  r = await tool('agregar_pendientes', { textos: ['Bases', 'Vigas'], en: 'AESA', bajo: 'Revisar cómputo' });
+  verificar(!r.isError, 'subítems con "bajo"');
+  r = await tool('agregar_pendientes', { textos: ['Plano general'], en: 'LANor' });
+  verificar(/Pendientes de LANor 2/.test(r.content[0].text), 'agregar en un proyecto');
+  r = await tool('tildar', { item: 'datos de suelo' });
+  verificar(/Tildado/.test(r.content[0].text), 'tildar por parte del texto');
+  r = await tool('pendientes', { en: 'AESA' });
+  verificar(!/datos de suelo/.test(r.content[0].text) && /Bases/.test(r.content[0].text), 'pendientes de AESA (sin el tildado, con subítems)');
+  r = await tool('pendientes', { lista: 'Presentación', hechos: true });
+  verificar(/☑ Pedir datos de suelo/.test(r.content[0].text), 'hechos visibles con hechos=true');
+  r = await tool('destildar', { item: 'datos de suelo' });
+  verificar(/Vuelto a pendiente/.test(r.content[0].text), 'destildar');
+  choqueUnaVez = true;
+  r = await tool('editar_pendiente', { item: 'Armar láminas', texto: 'Armar láminas de bases' });
+  verificar(!r.isError, 'editar (con un choque simulado: reintenta)');
+  r = await tool('tildar', { item: 'a' });
+  verificar(r.isError && /coinciden/.test(r.content[0].text), 'búsqueda ambigua pide precisión');
+  r = await tool('nueva_nota', { titulo: 'Criterios LANor', en: 'AESA/LANor 2', texto: 'Flecha L/250' });
+  verificar(!r.isError, 'nueva_nota en Apartado/Proyecto');
+  r = await tool('enlazar', { item: 'Plano general', nota: 'Criterios' });
+  verificar(!r.isError, 'enlazar');
+  r = await tool('escribir_en_nota', { nota: 'Criterios LANor', texto: 'Segundo párrafo' });
+  verificar(!r.isError, 'escribir_en_nota');
+  r = await tool('ver_nota', { nota: 'Criterios LANor' });
+  verificar(/Flecha L\/250/.test(r.content[0].text) && /Segundo párrafo/.test(r.content[0].text), 'ver_nota');
+  r = await tool('buscar', { texto: 'obarrio' });
+  verificar(/Pendientes de AESA/.test(r.content[0].text), 'buscar dentro de ítems');
+  r = await tool('borrar_pendiente', { item: 'Otro' });
+  verificar(!r.isError && docsDe('papelera').length === 1, 'borrar → papelera');
+  r = await tool('mover_nota', { nota: 'Criterios LANor', en: 'Generales' });
+  verificar(!r.isError, 'mover_nota a Generales');
+  r = await tool('estructura', {});
+  verificar(/AESA/.test(r.content[0].text) && /LANor 2 \(proyecto\)/.test(r.content[0].text), 'estructura');
+  r = await tool('pendientes', { en: 'Inexistente' });
+  verificar(r.isError, 'lugar inexistente → mensaje claro');
+
+  // Formato guardado compatible con la app
+  const pres = docsDe('notas').map(d => d.fields).find(f => f.titulo.stringValue === 'Presentación fundaciones');
+  const items = pres.bloques.arrayValue.values[0].mapValue.fields.items.arrayValue.values.map(v => v.mapValue.fields);
+  verificar(pres.lista.booleanValue === true && pres.actualizado.integerValue && pres.a.stringValue, 'nota guardada con lista:true, a, actualizado');
+  verificar(items.every(i => /^x[a-z0-9]{11}$/.test(i.id.stringValue)) && items.every(i => 'h' in i && 'c' in i), 'ítems con id y campos de la app');
+  const rev = items.find(i => i.t.stringValue === 'Revisar cómputo');
+  verificar(rev.c.arrayValue.values.length === 2, 'subítems guardados bajo su padre');
+} catch (e) {
+  fallas++; log('EXCEPCIÓN: ' + (e.stack || e), 'mal');
+}
+log(fallas ? `\n${fallas} FALLA(S)` : '\nTODO OK', fallas ? 'mal' : 'ok');
+document.title = fallas ? 'FALLAS ' + fallas : 'TODO OK';
+</script></body></html>

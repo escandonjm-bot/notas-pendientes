@@ -38,3 +38,14 @@ Sin `firebase-config.js` completo, la app funciona guardando solo en el navegado
 3. Authentication → habilitar el proveedor Google; en "Dominios autorizados" agregar el dominio donde se publica la app.
 4. Firestore Database → crear base (modo producción) → pestaña Reglas → pegar `reglas-firestore.txt` → Publicar.
 5. Publicar los archivos en un hosting con https (ver la sección "Publicación").
+
+## Claude: leer y escribir las notas
+
+- **Claude Code** (en la compu): `claude/np.py` es una herramienta de línea de comandos con las mismas
+  operaciones de la app (ver `claude/SKILL.md`). Necesita `pip install firebase-admin` y la clave de la
+  cuenta de servicio de Firebase en `~/.notas-pendientes/clave.json` (Consola de Firebase →
+  Configuración del proyecto → Cuentas de servicio → Generar nueva clave privada). **Esa clave no va al
+  repo ni al Drive.** Para que todas las sesiones la usen, copiar `claude/SKILL.md` a
+  `~/.claude/skills/notas-pendientes/SKILL.md`.
+- **Chat de Claude (claude.ai y celular)**: el conector MCP de `conector/` (ver `conector/LEEME.md`).
+
