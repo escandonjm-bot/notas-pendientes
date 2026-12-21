@@ -11,6 +11,12 @@ Cloudflare, no en el repo.
 `prueba.html` lo prueba de punta a punta en el navegador con Firestore simulado
 (servir la carpeta del repo y abrir `/conector/prueba.html`: tiene que decir "TODO OK").
 
+## Estado
+Ya instalado en la cuenta de Cloudflare de Juan: worker `notas-pendientes`, KV `np-kv` enlazado como
+`NP_KV` y variable `UID` cargada. Dirección del conector:
+**https://notas-pendientes.escandon-jm.workers.dev/mcp**
+Faltan los secretos `CLAVE_SA` y `FRASE` (paso 6), que los carga Juan.
+
 ## Instalación (una sola vez, unos 15 minutos)
 
 1. Crear una cuenta gratis en https://dash.cloudflare.com/sign-up (con el correo de siempre).
@@ -20,7 +26,7 @@ Cloudflare, no en el repo.
    `notas-pendientes` → **Deploy** (crea uno de ejemplo).
 4. **Edit code**: borrar todo lo que hay, pegar el contenido entero de `worker.js` → **Deploy**.
 5. En el worker, *Settings → Bindings → Add → KV namespace*: variable `NP_KV`, namespace `np-kv`.
-6. En *Settings → Variables and Secrets → Add*, tipo **Secret**, tres secretos:
+6. En *Settings → Variables and Secrets → Add*, tildando **Secret**, estas tres (UID puede ir sin tildar):
    - `CLAVE_SA`: el contenido entero del archivo `.json` de la cuenta de servicio de Firebase.
    - `UID`: el id de usuario de Juan en la app (lo da `python claude/np.py configurar`, queda en
      `~/.notas-pendientes/config.json`).

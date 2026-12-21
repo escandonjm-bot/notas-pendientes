@@ -9,7 +9,7 @@ La app de Juan (https://escandonjm-bot.github.io/notas-pendientes/) guarda todo 
 Desde Claude Code se lee y se escribe con la herramienta `np.py` del repo `notas-pendientes`:
 
 ```
-python -I "C:/Proyectos/notas-pendientes/claude/np.py" <comando> …
+python "C:/Proyectos/notas-pendientes/claude/np.py" <comando> …
 ```
 
 (Si el repo está en otra carpeta en esta compu, usar esa ruta.)
