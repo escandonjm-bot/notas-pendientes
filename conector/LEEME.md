@@ -15,7 +15,7 @@ Cloudflare, no en el repo.
 Ya instalado en la cuenta de Cloudflare de Juan: worker `notas-pendientes`, KV `np-kv` enlazado como
 `NP_KV` y variable `UID` cargada. Dirección del conector:
 **https://notas-pendientes.escandon-jm.workers.dev/mcp**
-Faltan los secretos `CLAVE_SA` y `FRASE` (paso 6), que los carga Juan.
+Secretos `CLAVE_SA` y `FRASE` cargados por Juan, y conector agregado en Claude y en uso desde el 29/12/2026.
 
 ## Instalación (una sola vez, unos 15 minutos)
 
